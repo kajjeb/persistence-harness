@@ -4,11 +4,13 @@
     python night.py try     run it in this window, at any hour (Ctrl+C ends it)
     python night.py on      turn night mode on (and again at every sign-in)
     python night.py off     turn it off
+    python night.py restart stop everything, then restart Windows (night mode stays as it was)
     python night.py watch   what "on" runs, with no window
 
 It is off until you run "on". It starts only a run that you have started by hand before,
-that was stopped normally and whose internet switch is off. It never changes the internet
-switch, and it stops only what it started. See NIGHT.md. Standard library only.
+that was stopped normally (or was cut off by a restart) and whose internet switch is off.
+It never changes the internet switch, and it stops only what it started. See NIGHT.md.
+Standard library only.
 """
 from __future__ import annotations
 
@@ -36,6 +38,8 @@ TICK = 15              # seconds between two looks
 START_GRACE = 90       # seconds a start may take to show itself
 STOP_AGAIN = 120       # seconds before a stop that has not ended is asked again
 OFF_GIVE_UP = 600      # seconds "off" waits for a stop before it gives up
+STEADY = 900           # seconds going, after which an earlier cut-off no longer counts
+CUT_OFF_TRIES = 3      # starts after a cut-off, without ever staying up STEADY seconds
 
 # Changed in night.json in the data folder, not here (see NIGHT.md).
 DEFAULTS = {
@@ -308,6 +312,7 @@ class Program:
         status = poll["status"]
         return {"run": run, "state": status["state"], "words": status["state_words"],
                 "running": status["running"], "pc": status["pc"]["on"],
+                "stop": (status.get("power") or {}).get("stop"),     # a stop asked for
                 "internet": internet.get("state") if internet.get("has") else None}
 
     def start(self, run: str) -> None:
@@ -342,15 +347,16 @@ def night_of(now: dt.datetime, settings: dict) -> str:
     return (now - dt.timedelta(hours=start.hour, minutes=start.minute)).date().isoformat()
 
 
-def why_not(seen: dict) -> str:
-    """Why this run is not to be started by night mode; "" if it may be."""
+def why_not(seen: dict, cut_off: bool = False) -> str:
+    """Why this run is not to be started by night mode; "" if it may be. `cut_off`: it ended
+    with no stop while night mode was not looking (a restart, a power cut, a sign-out)."""
     if seen["running"] or seen["state"] == "starting":
         return "a run is already going"
     if seen["state"] == "never_started":
         return "this run has never been started: start it by hand once"
     stopped_normally = seen["state"] == "stopped_by_hand" or (
         seen["state"] == "stopped" and seen["words"] in ("stopped", "stopped at once"))
-    if not stopped_normally:
+    if not (stopped_normally or cut_off):
         return f"the run says \"{seen['words']}\": start it by hand"
     if seen["pc"]:
         return "the PC switch is on"
@@ -370,6 +376,8 @@ class Night:
         self.idle_since = self.last = None
         self.busy = 0
         self.started = self.asked = float("-inf")
+        self.watched = set()        # runs this watch has seen going
+        self.going = None           # (run, since when) while one is going
 
     def tick(self, clock: float, now: dt.datetime, game: str, use, off: bool = False) -> str:
         """One look. `clock` counts seconds; `use` is card_use's answer. Returns what it did
@@ -404,15 +412,40 @@ class Night:
             return f"waiting for the card to be idle for {settings['idle_minutes']} minutes"
         return self._start(clock, now)
 
+    def _look(self, clock: float) -> dict:
+        seen = self.program.look()
+        if not (seen["running"] or seen["state"] == "starting"):
+            self.going = None
+            return seen
+        self.watched.add(seen["run"])
+        if self.going is None or self.going[0] != seen["run"]:
+            self.going = (seen["run"], clock)
+        elif self.memory.get("cut_offs") and clock - self.going[1] >= STEADY:
+            self.memory["cut_offs"] = 0
+            self.save()
+        return seen
+
+    def _cut_off(self, seen: dict) -> bool:
+        """Whether the run ended with no stop while this watch was not looking. A stop that
+        somebody asked for stays a stop, unless it was night mode's own."""
+        return (seen["state"] == "crashed" and seen["run"] not in self.watched
+                and (not seen["stop"] or self.memory.get("own_stop") == seen["run"]))
+
     def _start(self, clock: float, now: dt.datetime) -> str:
         self.program.ensure()
         if self.program.attention():
             return "not started: the program shows a warning"
-        seen = self.program.look()
-        if why := why_not(seen):
+        seen = self._look(clock)
+        cut_off = self._cut_off(seen)
+        if why := why_not(seen, cut_off):
             return f"not started: {why}"
+        tries = self.memory.get("cut_offs", 0) if cut_off else 0
+        if tries >= CUT_OFF_TRIES:
+            return (f"not started: the run was cut off again each time it was started "
+                    f"({tries} times): start it by hand")
         # Written before the request: whatever happens next, this start is ours to stop.
-        self.memory.update(ours=True, run=seen["run"], stopping="")
+        self.memory.update(ours=True, run=seen["run"], stopping="", own_stop="",
+                           cut_offs=tries + 1 if cut_off else 0)
         self.save()
         self.started = clock
         try:
@@ -421,7 +454,7 @@ class Night:
             self.memory.update(ours=False, blocked=night_of(now, self.settings))
             self.save()
             return f"not started tonight, the program refused: {refused}"
-        return "STARTED the run"
+        return "STARTED the run again after it was cut off" if cut_off else "STARTED the run"
 
     def _ours(self, clock, now, game, night, off) -> str:
         self.program.ensure()
@@ -429,7 +462,7 @@ class Night:
                "night mode was turned off" if off else
                "the night is over" if not night else "")
         try:
-            seen = self.program.look()
+            seen = self._look(clock)
         except (Refused, OSError, HTTPException, KeyError, ValueError):
             if why and clock - self.asked >= STOP_AGAIN:      # a stop must not wait for the page
                 self.memory["stopping"], self.asked = why, clock
@@ -443,8 +476,19 @@ class Night:
             if not stopping:
                 if clock - self.started < START_GRACE:
                     return "starting"
+                if (same and self.started == float("-inf") and seen["run"] not in self.watched
+                        and not seen["stop"]):
+                    # This watch is new and the run is gone with no stop asked: the PC went
+                    # down under it. Nobody's stop, so tonight is not given up.
+                    self.memory["ours"] = False
+                    self.save()
+                    self._release()
+                    return ("the run was cut off, as by a restart: it is started again "
+                            "once the card is idle")
                 # Somebody stopped it, changed to another run, or it did not stay up.
                 self.memory["blocked"] = night_of(now, self.settings)
+            if stopping and seen["state"] == "crashed":
+                self.memory["own_stop"] = seen["run"]     # our stop was cut off half way
             self.memory["ours"] = False
             self.save()
             self._release()
@@ -551,12 +595,24 @@ def only_one():
     return held
 
 
+def let_go(held) -> None:
+    import ctypes
+    ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(held))
+
+
 def watch(any_hour: bool = False) -> int:
     """Look every few seconds until night mode is turned off (or, in "try", Ctrl+C)."""
     held = only_one()
     if held is None:
         print("Night mode is already running. To try it here, run night-off.cmd first.")
         return 1
+    try:
+        return _watch(any_hour)
+    finally:
+        let_go(held)
+
+
+def _watch(any_hour: bool) -> int:
     folder = night_folder()
     flag, kept = folder / "on", folder / "memory.json"
     try:
@@ -647,7 +703,14 @@ def check() -> int:
     try:
         seen = program.look()
         print(f"Run: {seen['words']}. Internet switch: {seen['internet'] or 'none'}.")
-        why = why_not(seen) or ("the program shows a warning" if program.attention() else "")
+        try:
+            memory = read_json(night_folder() / "memory.json")
+        except ValueError:
+            memory = {}
+        cut_off = (seen["state"] == "crashed" and not seen["stop"]
+                   and memory.get("cut_offs", 0) < CUT_OFF_TRIES)
+        why = why_not(seen, cut_off) or (
+            "the program shows a warning" if program.attention() else "")
         print(f"Night mode would not start it: {why}" if why else
               "Night mode may start this run when it is night and the card is idle.")
     except (Refused, OSError, HTTPException) as error:
@@ -660,16 +723,21 @@ def sign_in_command() -> str:
     return f'"{python}" -B "{Path(__file__).resolve()}" watch'
 
 
-def turn_on() -> int:
+def keep_on() -> None:
+    """Night mode is on, and Windows starts it at every sign-in."""
     import winreg
+    (night_folder() / "on").write_text("", "utf-8")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+        winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, sign_in_command())
+
+
+def turn_on() -> int:
     program = ROOT / ".venv" / "Scripts" / "pythonw.exe"
     if not program.is_file():
         print("Run get-python.cmd first.")
         return 1
     settings = read_settings()
-    (night_folder() / "on").write_text("", "utf-8")
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-        winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, sign_in_command())
+    keep_on()
     # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: no window, goes on when this one closes
     subprocess.Popen([str(program), "-B", str(Path(__file__).resolve()), "watch"], cwd=ROOT,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -691,14 +759,14 @@ def turn_off() -> int:
     print("Night mode is OFF.")
     memory = night_folder() / "memory.json"
     if not (read_json(memory).get("ours") or read_json(memory).get("held")):
+        print("A run that night mode did not start is left going. stop-for-gaming.cmd stops it.")
         return 0
     print("Stopping the run that night mode started. This can take a few minutes ...")
     until = time.monotonic() + OFF_GIVE_UP
     while time.monotonic() < until:
         if (held := only_one()) is not None:
             # Nothing is watching: do the stop here.
-            import ctypes
-            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(held))
+            let_go(held)
             return watch()
         time.sleep(5)
         if not (read_json(memory).get("ours") or read_json(memory).get("held")):
@@ -708,9 +776,40 @@ def turn_off() -> int:
     return 1
 
 
+def restart() -> int:
+    """Stop everything, as stop-for-gaming.cmd does, then restart Windows. Night mode is
+    turned off meanwhile, so that it neither starts the run again nor takes this stop for
+    one that should last until tomorrow, and is put back as it was for the next sign-in."""
+    was_on = (night_folder() / "on").exists()
+    turn_off()
+    until = time.monotonic() + 4 * TICK       # the watch ends at its next look
+    while (held := only_one()) is None and time.monotonic() < until:
+        time.sleep(1)
+    stopped = False
+    if held is not None:                      # kept: no watch can begin while this runs
+        try:
+            stopped = hw.stop_all(hw.data_folder())
+        except (OSError, ValueError, KeyError, HTTPException, SystemExit) as error:
+            print(f"The stop could not be asked for: {error}")
+    if not stopped:
+        print("NOT everything stopped, so the PC was NOT restarted. Use 'Emergency stop.cmd'"
+              " in the folder above this one.")
+        if was_on:
+            print("Night mode is off now. Run night-on.cmd to have it back.")
+        return 1
+    if was_on:
+        keep_on()
+        print("Night mode comes back when you sign in.")
+    print("Restarting Windows ...")
+    if subprocess.call(["shutdown", "/r", "/t", "0"]) != 0:
+        print("Windows did not take the restart. Restart it from the Start menu.")
+        return 1
+    return 0
+
+
 def main(argv: list) -> int:
     commands = {"check": check, "try": lambda: watch(any_hour=True), "watch": watch,
-                "on": turn_on, "off": turn_off}
+                "on": turn_on, "off": turn_off, "restart": restart}
     if len(argv) != 1 or argv[0] not in commands:
         print(__doc__)
         return 2

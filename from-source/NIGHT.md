@@ -7,7 +7,8 @@ Nothing changes in the steps of [README.md](README.md) until you run `night-on.c
 **Not tried on Windows.** The starting, stopping and waiting rules were tested on
 Linux, and the requests against the program's real page server there. Reading
 the graphics card and the list of programs, the sign-in entry and the four
-`.cmd` files have never run.
+`.cmd` files have never run. Neither has what came later: carrying on after a restart, and
+**restart-pc.cmd**.
 
 ## First, by hand
 
@@ -23,7 +24,11 @@ the graphics card and the list of programs, the sign-in entry and the four
 ## Then
 
 - **night-on.cmd** turns it on. It comes back at every sign-in.
-- **night-off.cmd** turns it off and stops a run that night mode started.
+- **night-off.cmd** turns it off and stops a run that night mode started. A run you
+  started yourself is left going: stop-for-gaming.cmd stops that.
+- **restart-pc.cmd** stops every run (saved), frees the card and restarts Windows.
+  Night mode stays as it was and carries on once you sign in again. On a PC that can
+  also start another system, pick Windows in the start menu.
 
 ## What it will and will not do
 
@@ -31,6 +36,12 @@ the graphics card and the list of programs, the sign-in entry and the four
   stopped normally, with the internet switch **off**. It never touches that
   switch. It starts nothing after an emergency stop or while the program shows a
   warning.
+- A restart, a power cut or a sign-out cuts a run off without stopping it. Once
+  you are signed in again and the card is idle, night mode starts it again,
+  whoever had started it. If it is cut off again each time before staying up
+  15 minutes, night mode gives up after 3 starts: start it by hand.
+- Stopping with stop-for-gaming.cmd counts as stopping it yourself, so to stop
+  and restart use restart-pc.cmd instead.
 - It stops only a run that it started.
 - If you stop its run yourself, it does not start it again until the next night.
 - For a game it first unloads the model, which frees the card in about 15 to 30
