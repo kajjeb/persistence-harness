@@ -15,7 +15,7 @@ the graphics card and the list of programs, the sign-in entry and the four
 1. Do the steps in README.md and start a run yourself, with **Internet** off.
 2. **night-check.cmd** shows what night mode sees. Run it once with nothing going
    on, then once with a game running: it waits 30 seconds, so go back into the
-   game. The game should show.
+   game. The game should show as COUNTED.
 3. **night-try.cmd** runs night mode in a window at any hour, waiting 1 minute of
    idle instead of 10. Stop your run first. Watch it start the run, then open a
    game and watch it stop. End it with Ctrl+C. Closing the window with the X
@@ -51,6 +51,14 @@ the graphics card and the list of programs, the sign-in entry and the four
   Ubisoft, EA, Roblox, Minecraft), or by another program using 30 % of the card
   or more. A game outside those folders that barely uses the card is missed.
   Another program that works the card hard counts as a game.
+- A game found by its folder or your list counts only while it is being played.
+  It is **left running**, and not counted, when it has no window on the screen
+  (a minimized one is a window) and uses under 2 % of the card. Roblox often
+  stays like this after you close it. A game you leave open still counts, and so
+  does one in another Windows sign-in, whose windows cannot be seen. A game with
+  no window of its own that barely uses the card, such as a game server in a
+  black console window, is taken as left running. **night-check.cmd** lists each
+  running game and why it is or is not counted.
 - The PC must be **on, in Windows, signed in to your account and awake**. It
   cannot wake a sleeping PC or start a shut down one, and there is none of this
   in Ubuntu. Once a run is going, the program itself keeps Windows awake.

@@ -48,6 +48,7 @@ DEFAULTS = {
     "idle_minutes": 10,
     "gpu_idle": 10,    # percent: under this, nobody is using the card
     "gpu_game": 30,    # percent: one other program over this, twice in a row, is a game
+    "gpu_left": 2,     # percent: a game with no window and under this is only left running
     "games": [],       # more program names or folder parts that mean a game
     "not_games": [],   # program names or folder parts that never mean one
 }
@@ -76,6 +77,7 @@ class Process:
     pid: int
     name: str
     path: str = ""
+    here: bool = True     # in the same Windows sign-in as night mode
 
 
 def processes() -> list[Process]:
@@ -100,7 +102,13 @@ def processes() -> list[Process]:
     kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR,
                                                   ctypes.POINTER(w.DWORD)]
     kernel.CloseHandle.argtypes = [w.HANDLE]
+    kernel.ProcessIdToSessionId.argtypes = [w.DWORD, ctypes.POINTER(w.DWORD)]
 
+    def session(pid):
+        number = w.DWORD()
+        return number.value if kernel.ProcessIdToSessionId(pid, ctypes.byref(number)) else None
+
+    mine = session(os.getpid())
     snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)
     if snapshot == w.HANDLE(-1).value:
         raise OSError("the running programs could not be listed")
@@ -111,6 +119,7 @@ def processes() -> list[Process]:
         more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
             one = Process(entry.th32ProcessID, entry.szExeFile)
+            one.here = session(one.pid) == mine
             handle = kernel.OpenProcess(0x1000, False, one.pid)
             if handle:
                 text = ctypes.create_unicode_buffer(1024)
@@ -123,6 +132,52 @@ def processes() -> list[Process]:
     finally:
         kernel.CloseHandle(snapshot)
     return found
+
+
+def windowed() -> set[int] | None:
+    """The programs that have a window on the screen, minimized ones included. A hidden
+    window does not count. Only this Windows sign-in is seen. None: Windows did not tell."""
+    try:
+        import ctypes
+        from ctypes import wintypes as w
+
+        each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        user.EnumWindows.argtypes = [each, w.LPARAM]
+        user.EnumChildWindows.argtypes = [w.HWND, each, w.LPARAM]
+        user.IsWindowVisible.argtypes = [w.HWND]
+        user.IsIconic.argtypes = [w.HWND]
+        user.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
+        user.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+        found = set()
+
+        def note(window) -> bool:
+            if not user.IsWindowVisible(window):
+                return False
+            box = w.RECT()
+            if (not user.IsIconic(window) and user.GetWindowRect(window, ctypes.byref(box))
+                    and (box.right - box.left <= 1 or box.bottom - box.top <= 1)):
+                return False                                # a dot nobody can see
+            pid = w.DWORD()
+            user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            found.add(pid.value)
+            return True
+
+        @each
+        def inner(window, _):
+            note(window)
+            return True
+
+        @each
+        def outer(window, _):
+            if note(window):
+                # A Store app's picture is a window inside another program's window.
+                user.EnumChildWindows(window, inner, 0)
+            return True
+
+        return found if user.EnumWindows(outer, 0) else None
+    except Exception:                  # not told: every game then counts
+        return None
 
 
 class Card:
@@ -197,18 +252,43 @@ def ours_already(process: Process, folders) -> bool:
         path.startswith(str(folder).lower().rstrip("\\/") + os.sep) for folder in folders)
 
 
-def game_program(running: list[Process], settings: dict) -> str:
-    """The name of a running game, told by the folder it runs from; "" if none shows."""
+def games_running(running: list[Process], settings: dict) -> list[Process]:
+    """Running programs that are games, by the folder they run from or the games list."""
     more = [word.lower() for word in settings["games"]]
     never = [word.lower() for word in (*NOT_GAMES, *settings["not_games"])]
+    found = []
     for process in running:
         name, path = process.name.lower(), process.path.lower()
         if any(word in path or word == name for word in never):
             continue
         if any(word in path for word in GAME_FOLDERS) or any(
                 word == name or word in path for word in more):
-            return process.name
+            found.append(process)
+    return found
+
+
+def why_played(process: Process, shown: set[int] | None, use: dict[int, float] | None,
+               settings: dict) -> str:
+    """Why a running game counts as being played; "" if it is only left running. It counts
+    unless everything says nobody is in it: anything that cannot be told counts."""
+    if not process.here:
+        return "it runs in another Windows sign-in, where its window cannot be seen"
+    if shown is None:
+        return "its windows cannot be read"
+    if process.pid in shown:
+        return "it has a window open"
+    if use is None:
+        return "the graphics card cannot be read"
+    if use.get(process.pid, 0.0) >= settings["gpu_left"]:
+        return f"it uses {use[process.pid]:.0f} % of the graphics card"
     return ""
+
+
+def game_program(running: list[Process], settings: dict, shown: set[int] | None,
+                 use: dict[int, float] | None) -> str:
+    """The name of a game that is being played; "" if none shows."""
+    return next((process.name for process in games_running(running, settings)
+                 if why_played(process, shown, use, settings)), "")
 
 
 def card_use(use: dict[int, float] | None, running: list[Process], settings: dict, folders):
@@ -566,10 +646,11 @@ def own_folders() -> list:
 
 
 def sample(card: Card | None, settings: dict):
-    """(game found by its folder, card use)"""
+    """(game being played, card use)"""
     running = processes()
     use = card.read() if card else None
-    return game_program(running, settings), card_use(use, running, settings, own_folders())
+    return (game_program(running, settings, windowed(), use),
+            card_use(use, running, settings, own_folders()))
 
 
 def open_card(say: bool = True) -> Card | None:
@@ -669,6 +750,21 @@ def _watch(any_hour: bool) -> int:
     return 0
 
 
+def game_lines(running, settings, shown, use) -> list[str]:
+    """For "check": each running game, and why it is or is not counted."""
+    lines = []
+    for process in games_running(running, settings):
+        why = why_played(process, shown, use, settings)
+        if why:
+            lines.append(f"  {process.name}: COUNTED, {why}")
+        else:
+            lines.append(f"  {process.name}: not counted, only left running (no window, "
+                         f"{use.get(process.pid, 0.0):.0f} % of the graphics card)")
+    if not lines:
+        return ["Games running, by their folder or your list: none"]
+    return ["Games running, by their folder or your list:", *lines]
+
+
 def check() -> int:
     """Show what night mode sees. Starts nothing, not even the program."""
     settings = read_settings()
@@ -680,11 +776,11 @@ def check() -> int:
     time.sleep(10)
     running = processes()
     use = card.read() if card else None
-    game = game_program(running, settings)
+    shown = windowed()
     used = card_use(use, running, settings, own_folders())
     print(f"Night: {settings['start']} to {settings['stop']}"
           f" ({'it is night now' if in_night(dt.datetime.now(), settings) else 'not now'})")
-    print(f"Game found by its folder: {game or 'none'}")
+    print("\n".join(game_lines(running, settings, shown, use)))
     if used is None:
         print("Graphics card: cannot be read, so night mode would start nothing")
     else:
