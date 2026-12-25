@@ -8,9 +8,8 @@
     python night.py watch   what "on" runs, with no window
 
 It is off until you run "on". It starts only a run that you have started by hand before,
-that was stopped normally (or was cut off by a restart) and whose internet switch is off.
-It never changes the internet switch, and it stops only what it started. See NIGHT.md.
-Standard library only.
+and only where NIGHT.md says it may. It never changes the internet switch, and it stops only
+what it started. Standard library only.
 """
 from __future__ import annotations
 
