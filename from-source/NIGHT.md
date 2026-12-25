@@ -33,8 +33,9 @@ the graphics card and the list of programs, the sign-in entry and the four
 ## What it will and will not do
 
 - It starts only a run that you have started by hand before, that was last
-  stopped normally, with the internet switch **off**. It never touches that
-  switch. It starts nothing after an emergency stop or while the program shows a
+  stopped normally, with the internet switch **on or off**. It never touches that
+  switch: with it on, the model can go online while nobody is watching. It starts
+  nothing after an emergency stop or while the program shows a
   warning.
 - A restart, a power cut or a sign-out cuts a run off without stopping it. Once
   you are signed in again and the card is idle, night mode starts it again,
