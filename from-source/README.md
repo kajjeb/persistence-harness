@@ -56,6 +56,8 @@ page, switch **Internet** off, then click **Start**. You can switch it on later.
 - Before gaming: **stop-for-gaming.cmd**. It stops every run, which saves it,
   shuts down the model's computer and ends the program, so the graphics card and
   memory are free. Closing the browser tab does **not** stop anything.
+- To restart the PC: **restart-pc.cmd**. It does the same stop, then restarts
+  Windows. Night mode, if it was on, carries on after you sign in.
 - If that fails: **Emergency stop.cmd** in the folder above. What was not saved
   can be lost.
 
