@@ -7,8 +7,8 @@
     python night.py watch   what "on" runs, with no window
 
 It is off until you run "on". It starts only a run that you have started by hand before,
-that was stopped normally and whose internet switch is off. It never changes the internet
-switch, and it stops only what it started. See NIGHT.md. Standard library only.
+and only where NIGHT.md says it may. It never changes the internet switch, and it stops only
+what it started. Standard library only.
 """
 from __future__ import annotations
 
@@ -356,8 +356,6 @@ def why_not(seen: dict) -> str:
         return "the PC switch is on"
     if seen["internet"] is None:
         return "this run has no internet switch to check"
-    if seen["internet"] != "off":
-        return "the run's internet switch is not off"
     return ""
 
 
