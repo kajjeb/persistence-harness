@@ -29,6 +29,7 @@ from .post import PostMachine, as_shown, his_home, posix_zone
 from .watches import attach as attach_watches
 from .world.files import Files, FolderFiles, ShellFiles
 from .world_tools import World, register
+from . import game
 
 
 def build(settings: Settings, model: ModelClient, description: str, *,
@@ -155,6 +156,11 @@ def build(settings: Settings, model: ModelClient, description: str, *,
         )
 
         h.toolbox.guest_files = h.carrier.guest
+    link = game.read_link(settings.data_dir.parent)
+    if link is not None:
+
+
+        game.register(h.toolbox, link, stop=lambda: not h._worker_allowed())
     if getattr(settings, "background_tools", False):
         from .tool_worker import attach
 

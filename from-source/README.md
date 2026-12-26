@@ -64,6 +64,18 @@ page, switch **Internet** off, then click **Start**. You can switch it on later.
 A server you start yourself ("It already runs") is not ended by these. Close its
 window too.
 
+## A game for one run
+
+One run can play a text game that runs on another computer: the slime RPG of
+kajjeb/Local-LLM, with its model key. Double-click **game-link.cmd**, choose the
+run, and type the game's address and the key from `model_key.txt` on that
+computer. They are kept in the program's data folder, never here. The run has a
+`game` tool from its next start; run the file again and type `off` to take it away.
+
+The model can only look and pick a choice the game lists, in a game of its own.
+It never sees the address or the key. The program makes the request, so the
+model's computer keeps its walls and still can't reach your home network.
+
 ## Updating
 
 `git pull`. If `app/release/lock.txt` changed, delete the `.venv` folder and run

@@ -11,6 +11,7 @@ const STEP_WORDS = {
   search: ["Searched its memory", (n) => `Searched its memory ${n} times`],
   read: ["Read in its memory", (n) => `Read in its memory ${n} times`],
   notes_add: ["Wrote a note", (n) => `Wrote ${n} notes`],
+  game: ["Played the game", (n) => `Played the game ${n} times`],
   pause: ["Paused", (n) => `Paused ${n} times`],
   set_alarm: ["Set an alarm", (n) => `Set ${n} alarms`],
   set_watch: ["Set a watch", (n) => `Set ${n} watches`],
@@ -44,6 +45,7 @@ const STEP_SAID = {
   shell: ["Ran", "command"], read_page: ["Read", "url"], web_search: ["Searched the web for", "query"], search: ["Searched its memory for", "query"],
   read: ["Read in its memory", "item"], notes_add: ["Wrote a note", "text"], notes_replace: ["Changed a note", "new"], memory_replace: ["Changed a note", "new"],
   pause: ["Paused, minutes", "minutes"], set_alarm: ["Set an alarm", "note"], send_mail: ["Wrote to you", "text"], read_mail: ["Opened a message", ""], end_context: ["Ended the context", ""],
+  game: ["Played the game", "choice"],
 };
 const HANDS = { screenshot: "Looked at the screen", left_click: "Clicked", double_click: "Double-clicked", right_click: "Right-clicked", type: "Typed", key: "Pressed", scroll: "Scrolled", mouse_move: "Moved the mouse", wait: "Waited" };
 function stepSaid(item) {

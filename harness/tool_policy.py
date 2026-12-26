@@ -23,6 +23,7 @@ TOOLS = (
     "notes_replace",
     "read_mail",
     "send_mail",
+    "game",
 )
 _FIXED = ("pause", "set_alarm", "end_context", "terminate_execution_permanently")
 

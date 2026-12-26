@@ -99,6 +99,7 @@ def attach(h: Harness, world: World | None) -> None:
     foreground = {resource(key) or key for key, mode in main.s.tool_policy.rules if mode == "ask"}
     if "shell" in foreground:
         foreground.add("set_watch")
+    foreground.add("game")      # a worker's toolbox has no game, and a turn at a time is enough
     path, clock = h.store.path, h.clock
     embedder, cache = h.searcher.embedder, h.searcher.cache
 
